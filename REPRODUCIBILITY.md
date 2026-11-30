@@ -35,13 +35,11 @@ The output path must be new. Use the resulting `summary.json`, `per_image.csv`, 
 
 ## Rebuild the report
 
-Install Node and `pdfmake@0.2.20` in an isolated prefix, and install Poppler's `pdfinfo`. Run this from the extracted package:
+Install [Tectonic](https://tectonic-typesetting.github.io/) and Poppler's `pdfinfo`. The first build may download LaTeX packages. Run this from the repository or extracted code package:
 
 ```bash
 python report/build_report.py \
-  --node "$(command -v node)" \
-  --pdfmake /path/to/node_modules/pdfmake \
   --output "$PWD/rebuilt"
 ```
 
-The report source already contains the submission repository URL. Use the bundled checkpoints for exact comparisons; use the full notebook profiles only to retrain.
+The report uses the IEEE conference class. Edit `report/report.md` to revise the text. The build reads the bundled evidence to fill in the tables and figures. Use the bundled checkpoints for exact comparisons; use the full notebook profiles only to retrain.

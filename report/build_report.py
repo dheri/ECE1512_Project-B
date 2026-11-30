@@ -1,7 +1,6 @@
 """Build the editable Project B report, its evidence bundle, and a code ZIP."""
 
 import argparse
-import base64
 import csv
 import json
 from pathlib import Path
@@ -13,7 +12,6 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 PROJECT = Path(__file__).resolve().parents[1]
 ROOT = PROJECT.parent
-WIDTH = 516
 
 
 def rows(path):
@@ -87,114 +85,142 @@ def values(evidence):
     return {"restoration": table, "codec": codec}, comparison, discussion
 
 
-def rich(line):
-    runs = []
-    short_links = {"doi.org": "DOI", "arxiv.org": "arXiv", "openaccess.thecvf.com": "CVF",
-                   "huggingface.co": "Dataset page"}
-    for part in re.split(r"(\*\*[^*]+\*\*|https?://\S+)", line):
-        if part.startswith("**"):
-            runs.append({"text": part[2:-2], "bold": True})
+LATEX_TOKENS = re.compile(
+    r"(\$[^$]+\$|\*\*[^*]+\*\*|https?://\S+|\[\d+(?:, [^\]]+)?\]"
+    r"|\bFig\. [1-3]\b|\bTable (?:II|I)\b)"
+)
+LATEX_ESCAPES = str.maketrans({
+    "\\": r"\textbackslash{}", "&": r"\&", "%": r"\%", "$": r"\$", "#": r"\#",
+    "_": r"\_", "{": r"\{", "}": r"\}", "×": r"\ensuremath{\times}",
+    "–": "--", "−": r"\ensuremath{-}", "λ": r"\ensuremath{\lambda}",
+    "“": "``", "”": "''", "’": "'", "é": r"\'{e}", "á": r"\'{a}",
+})
+LINK_LABELS = {
+    "doi.org": "DOI", "arxiv.org": "arXiv", "openaccess.thecvf.com": "CVF",
+    "huggingface.co": "Dataset page",
+}
+
+
+def latex_text(line):
+    parts = []
+    for i, part in enumerate(LATEX_TOKENS.split(line)):
+        if i % 2 == 0:
+            parts.append(part.translate(LATEX_ESCAPES))
+        elif part.startswith("$"):
+            parts.append(part)
+        elif part.startswith("**"):
+            parts.append(r"\textbf{" + latex_text(part[2:-2]) + "}")
         elif part.startswith("http"):
             host = part.split("/")[2]
-            runs.append({"text": short_links.get(host, part), "link": part, "decoration": "underline"})
-        elif part:
-            runs.append({"text": part})
-    return runs
+            label = LINK_LABELS.get(host)
+            parts.append(rf"\href{{{part}}}{{{label}}}" if label else rf"\url{{{part}}}")
+        elif part.startswith("Fig. "):
+            parts.append(rf"Fig.~\ref{{fig:{part[-1]}}}")
+        elif part.startswith("Table "):
+            key = "codec" if part.endswith("II") else "restoration"
+            parts.append(rf"Table~\ref{{tab:{key}}}")
+        else:
+            number, _, note = part[1:-1].partition(", ")
+            optional = f"[{latex_text(note)}]" if note else ""
+            parts.append(rf"\cite{optional}{{ref:{number}}}")
+    return "".join(parts)
 
 
-def parse(source, evidence, tables, width=WIDTH):
-    nodes = []
-    lines = [line.strip() for line in source.splitlines() if line.strip()]
+def latex_table(key, caption, rows):
+    cols = "l" + "r" * (len(rows[0]) - 1)
+    env = "table" if key == "restoration" else "table*"
+    header = [rf"\textbf{{{latex_text(item)}}}" for item in rows[0]]
+    if env == "table":
+        header = [r"\shortstack[r]{" + r"\\".join(item.split(" ")) + "}" for item in rows[0]]
+    lines = [rf"\begin{{{env}}}[!t]", r"\centering", rf"\caption{{{latex_text(caption)}}}",
+             rf"\label{{tab:{key}}}", r"\setlength{\tabcolsep}{4pt}", rf"\begin{{tabular}}{{{cols}}}",
+             r"\hline", " & ".join(header) + r" \\", r"\hline"]
+    lines.extend(" & ".join(map(latex_text, row)) + r" \\" for row in rows[1:])
+    return "\n".join([*lines, r"\hline", r"\end{tabular}", rf"\end{{{env}}}"])
+
+
+def latex_body(lines, tables):
+    blocks = []
     iterator = iter(lines)
     for line in iterator:
-        if line == "<!-- columns -->":
-            left, right = [], []
-            active = left
-            for inner in iterator:
-                if inner == "<!-- /columns -->":
-                    break
-                if inner == "<!-- column -->":
-                    active = right
-                else:
-                    active.append(inner)
-            column_width = (width - 17) / 2
-            nodes.append({"columns": [{"width": column_width, "stack": parse("\n".join(part),
-                          evidence, tables, column_width)} for part in (left, right)], "columnGap": 17})
-        elif (m := re.fullmatch(r"\{\{table:(\w+)\}\}", line)):
-            body = [[{"text": item, "bold": i == 0, "alignment": "center"} for item in row]
-                    for i, row in enumerate(tables[m[1]])]
-            widths = ["*"] * len(body[0]) if m[1] != "codec" else [99, "*", "*", "*", "*", "*"]
-            nodes.append({"table": {"headerRows": 1, "widths": widths, "body": body,
-                                    "dontBreakRows": True}, "layout": "lightHorizontalLines",
-                          "fontSize": 8.1, "margin": [0, 1, 0, 8]})
-        elif (m := re.fullmatch(r"!\[(.*?)\]\((.*?)\)", line)):
-            data = base64.b64encode((evidence / m[2]).read_bytes()).decode()
-            scale = .78 if m[2].endswith("decoded_examples.png") else .92
-            nodes.append({"stack": [
-                {"image": "data:image/png;base64," + data, "width": width*scale, "alignment": "center"},
-                {"text": rich(m[1]), "fontSize": 8.1, "margin": [0, 4, 0, 9]},
-            ], "unbreakable": True})
-        elif line.startswith("#"):
-            level, heading = line.split(" ", 1)
-            nodes.append({"text": rich(heading), "style": f"h{len(level)}"})
+        if line == "## References":
+            blocks.append(r"\begin{thebibliography}{9}")
+            for entry in iterator:
+                number, reference = re.fullmatch(r"\[(\d+)\] (.+)", entry).groups()
+                blocks.append(rf"\bibitem{{ref:{number}}} {latex_text(reference)}")
+            blocks.append(r"\end{thebibliography}")
+        elif line.startswith("## "):
+            heading = re.sub(r"^[IVX]+\. ", "", line[3:])
+            blocks.append(rf"\section{{{latex_text(heading)}}}")
+        elif line.startswith("### "):
+            heading = re.sub(r"^[A-Z]\. ", "", line[4:])
+            blocks.append(rf"\subsection{{{latex_text(heading)}}}")
+        elif m := re.fullmatch(r"Table [IVX]+\. (.+)", line):
+            key = re.fullmatch(r"\{\{table:(\w+)\}\}", next(iterator)).group(1)
+            blocks.append(latex_table(key, m[1], tables[key]))
+        elif m := re.fullmatch(r"!\[Fig\. (\d+)\. (.+)\]\(([^)]+)\)", line):
+            number, caption, path = m.groups()
+            env = "figure" if number == "1" else "figure*"
+            width = {"1": r"\columnwidth", "2": r"\textwidth", "3": r".9\textwidth"}[number]
+            blocks.append("\n".join([
+                rf"\begin{{{env}}}[!t]", r"\centering",
+                rf"\includegraphics[width={width}]{{{path}}}",
+                rf"\caption{{{latex_text(caption)}}}", rf"\label{{fig:{number}}}",
+                rf"\end{{{env}}}",
+            ]))
+        elif line.startswith("$$") and line.endswith("$$"):
+            blocks.append("\n".join([r"\begin{equation}", line[2:-2], r"\end{equation}"]))
         else:
-            caption = line.startswith("Table ")
-            is_ref = bool(re.match(r"^\[\d+\]", line))
-            align = "center" if "University of Toronto" in line or line.startswith("Project repository:") else "justify"
-            nodes.append({"text": rich(line), "alignment": align, "margin": [0, 0, 0, 4],
-                          "fontSize": 8.0 if is_ref or caption else 9.4})
-    return nodes
+            blocks.append(latex_text(line))
+    return "\n\n".join(blocks)
 
 
-RENDER = """\
-const fs = require('fs'), path = require('path');
-const [lib, spec, output] = process.argv.slice(2);
-const Printer = require(lib), vfs = require(path.join(lib, 'build/vfs_fonts.js'));
-const font = name => Buffer.from(vfs['Roboto-' + name + '.ttf'], 'base64');
-const printer = new Printer({Roboto:{normal:font('Regular'), bold:font('Medium'),
-  italics:font('Italic'), bolditalics:font('MediumItalic')}});
-const pdf = printer.createPdfKitDocument(JSON.parse(fs.readFileSync(spec, 'utf8')));
-pdf.pipe(fs.createWriteStream(output));
-pdf.end();
-"""
+def latex_document(source, tables):
+    lines = [line.strip() for line in source.splitlines() if line.strip()]
+    title, byline, repository, abstract, *body = lines
+    author, affiliation, course = byline.split(" · ")
+    fields = dict(TITLE=latex_text(title.removeprefix("# ")), AUTHOR=latex_text(author),
+                  AFFILIATION=latex_text(affiliation), COURSE=latex_text(course),
+                  REPOSITORY=latex_text(repository.removeprefix("Project repository: ")),
+                  ABSTRACT=latex_text(abstract.removeprefix("**Abstract.** ")),
+                  BODY=latex_body(body, tables))
+    template = (PROJECT / "report/ieee_template.tex").read_text()
+    return re.sub(r"@@(\w+)@@", lambda m: fields[m[1]], template)
 
 
 def render(args, evidence):
     tables, comparison, discussion = values(evidence)
     source = (PROJECT / "report/report.md").read_text()
-    source = (source.replace("{{repository}}", args.repo_url or "GitHub URL pending before submission")
-              .replace("{{comparison}}", comparison).replace("{{ablation_discussion}}", discussion))
-    pages = source.split("<!-- page -->")
-    content = []
-    for i, page in enumerate(pages):
-        nodes = parse(page, evidence, tables)
-        if i:
-            nodes[0]["pageBreak"] = "before"
-        content.extend(nodes)
-    spec = dict(pageSize="LETTER", pageMargins=[48, 46, 48, 43],
-                defaultStyle={"font": "Roboto", "fontSize": 9.4, "lineHeight": 1.12},
-                styles={"h1": {"fontSize": 21, "bold": True, "alignment": "center", "margin": [0, 0, 0, 8]},
-                        "h2": {"fontSize": 11.8, "bold": True, "margin": [0, 2, 0, 6]},
-                        "h3": {"fontSize": 10, "bold": True, "margin": [0, 4, 0, 5]}},
-                footer={"text": "ECE1512  |  Project B  |  Parteek Dheri", "fontSize": 8,
-                        "alignment": "center", "color": "#575757"},
-                info={"title": "JPEG Artifact Restoration and Learned Image Compression",
-                      "author": "Parteek Dheri"}, content=content)
+    if args.repo_url:
+        source = re.sub(r"^Project repository: .*$", lambda _: "Project repository: " + args.repo_url,
+                        source, count=1, flags=re.M)
+    source = (source.replace("{{comparison}}", comparison)
+              .replace("{{ablation_discussion}}", discussion))
+
     args.work.mkdir(parents=True, exist_ok=True)
-    record = args.work / "project_b.pdf.json"
-    record.write_text(json.dumps(spec, ensure_ascii=False))
     pdf = args.output / "ECE1512_ProjectB_Report.pdf"
     with TemporaryDirectory(dir=args.work) as work:
-        script = Path(work) / "render.cjs"
-        script.write_text(RENDER)
-        subprocess.run([str(args.node), str(script), str(args.pdfmake.resolve()), str(record), str(pdf)],
-                       check=True)
+        build = Path(work)
+        (build / "evidence").symlink_to(evidence.resolve(), target_is_directory=True)
+        tex = build / pdf.with_suffix(".tex").name
+        tex.write_text(latex_document(source, tables))
+        result = subprocess.run([str(args.tectonic), "--keep-logs", "--outdir", str(build), str(tex)],
+                                capture_output=True, text=True)
+        if result.returncode:
+            raise RuntimeError(result.stdout + result.stderr)
+        log = tex.with_suffix(".log").read_text(errors="replace")
+        issues = re.findall(r"^.*(?:Missing character:|There were undefined (?:references|citations)|Overfull \\hbox).*$",
+                            log, re.M)
+        if issues:
+            raise RuntimeError("\n".join(issues))
+        shutil.copyfile(build / pdf.name, pdf)
     with pdf.open("rb") as handle:
         assert handle.read(5) == b"%PDF-"
     info = subprocess.check_output(["pdfinfo", str(pdf)], text=True)
-    assert int(re.search(r"^Pages:\s+(\d+)", info, re.M)[1]) == len(pages), info
-    print(f"Verified {len(pages)}-page PDF: {pdf}")
-    # Export a fully populated draft for reviewers who want the generated numbers in Markdown.
+    pages = int(re.search(r"^Pages:\s+(\d+)", info, re.M)[1])
+    assert 0 < pages <= 20, info
+    print(f"Verified {pages}-page IEEE conference PDF: {pdf}")
+
     for key, table in tables.items():
         lines = ["| " + " | ".join(row) + " |" for row in table]
         lines.insert(1, "| " + " | ".join(["---"] * len(table[0])) + " |")
@@ -215,10 +241,11 @@ def package(args, evidence):
             rel = path.relative_to(PROJECT)
             if rel == Path(editable) or (nested_output and path.is_relative_to(output)):
                 continue
-            if any(part.startswith(".") or part in ("runs", "data_1um_bicubic", "__pycache__", "evidence")
+            if any(part.startswith(".") or part in ("runs", "data_1um_bicubic", "__pycache__", "evidence",
+                                                    "tmp", "outputs", "rebuilt")
                    for part in rel.parts):
                 continue
-            if not path.is_file() or not (path.suffix in (".py", ".md", ".txt") or path.name in notebooks):
+            if not path.is_file() or not (path.suffix in (".py", ".md", ".tex", ".txt") or path.name in notebooks):
                 continue
             if path.name in notebooks:
                 notebook = json.loads(path.read_text())
@@ -239,15 +266,14 @@ def package(args, evidence):
         names = archive.namelist()
         assert len(names) == len(set(names)), "Duplicate paths in the code ZIP"
         assert archive.testzip() is None
-        assert {editable, f"report/{pdf}", "report/report.md", "evidence/codec/best.pt",
+        assert {editable, f"report/{pdf}", "report/report.md", "report/ieee_template.tex", "evidence/codec/best.pt",
                 "evidence/ablations/per_image.csv", "evidence/restoration/results/metrics_long.csv"} <= set(names)
         print(f"Verified complete code ZIP ({len(names)} files): {dest}")
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--node", type=Path, default=ROOT/"tmp/pdf_runtime/nodejs_wheel/bin/node")
-    p.add_argument("--pdfmake", type=Path, default=ROOT/"tmp/pdf_runtime/node_modules/pdfmake")
+    p.add_argument("--tectonic", default="tectonic", help="Tectonic executable (default: on PATH)")
     p.add_argument("--work", type=Path, default=ROOT/"tmp")
     p.add_argument("--output", type=Path, default=ROOT/"outputs")
     p.add_argument("--repo-url", default="")
