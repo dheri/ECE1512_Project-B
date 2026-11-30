@@ -11,11 +11,13 @@ This repository contains the notebooks, checkpoints, and results for the JPEG re
 - [JPEG restoration notebook](jpeg_restoration_notebook/JPEG_Restoration_Rerun_Safe.ipynb) and [saved test metrics](evidence/restoration/results/metrics_long.csv)
 - [Learned compression notebook](dnn_compression_notebook/DNN_Compression_Student.ipynb) and [saved codec results](evidence/codec/jpeg_comparison/summary.json)
 - [Ablation script](dnn_compression_notebook/evaluate_ablations.py), [results](evidence/ablations/summary.json), and [rate–distortion plot](evidence/ablations/rate_distortion.png)
+- [Larger-crop results](evidence/crop_size_256/summary.json) and [rate–distortion plot](evidence/crop_size_256/rate_distortion.png)
 
 ## Main results
 
 - On 1,576 test crops, residual restoration improved mean PSNR by **1.88–2.03 dB** across JPEG Q10, Q15, Q20, Q25, and Q30, at the same input bitrate.
 - On 256 test crops, the learned codec reached **31.51 dB PSNR**, **0.9134 SSIM**, and **1.596 full-file bits/pixel**. Context-based coding reduced rate to **1.451 bits/pixel** with identical decoded pixels. Post-training codebook pruning to 128 entries increased rate to **1.825 bits/pixel** and reduced PSNR to **30.90 dB**.
+- On 256×256 crops from the same test images, the frozen zlib and context variants used **1.183** and **1.082 full-file bits/pixel** with identical quality (**31.48 dB**, **0.9151 SSIM**). Compared with optimized JPEG at interpolated equal rates, they gained **0.72 dB** and **1.15 dB**, respectively.
 - These experiments hold out patches, not all source images. The learned rates include file headers but do not include the shared checkpoint, which the report accounts for separately.
 
 ## Run locally

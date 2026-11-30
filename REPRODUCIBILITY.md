@@ -33,6 +33,19 @@ python dnn_compression_notebook/evaluate_ablations.py \
 
 The output path must be new. Use the resulting `summary.json`, `per_image.csv`, and PNGs to check the reported comparison. No dataset or checkpoint is uploaded.
 
+### Reproduce the larger-crop comparison
+
+```bash
+python dnn_compression_notebook/evaluate_crop_size.py \
+  --checkpoint evidence/codec/best.pt \
+  --context-checkpoint evidence/ablations/context.pt \
+  --protocol evidence/codec/data_protocol.json \
+  --data-root data_1um_bicubic \
+  --output reproduced_crop_size
+```
+
+This uses 256×256 center crops from the same 256 test images as the original 64×64 experiment. Both saved checkpoints stay fixed. Optimized 4:4:4 JPEG uses Q1–50 and Q55–90 in steps of five after Q50. The [summary](evidence/crop_size_256/summary.json) records the closest measured JPEG point and a linear estimate from the two points bracketing each learned codec's mean whole-file BPP. It does not extrapolate. Shared checkpoint bytes are listed separately. The [per-image data](evidence/crop_size_256/per_image.csv) and [plot](evidence/crop_size_256/rate_distortion.png) are also included.
+
 ## Rebuild the report
 
 Install [Tectonic](https://tectonic-typesetting.github.io/) and Poppler's `pdfinfo`. The first build may download LaTeX packages. Run this from the repository or extracted code package:

@@ -81,6 +81,9 @@ Both systems use vector codewords, hard reconstruction, and a differentiable rat
 **Comparison.** All codecs encode the same 256 center crops. Actual BPP is eight times total full-file bytes divided by total input pixels. Quality is measured on the actual decoded images, not the encoder’s forward estimate. The shared checkpoint is excluded from per-image BPP and reported separately. Dense JPEG points near the learned baseline give a local comparison; optimized Huffman tables test sensitivity to the JPEG setting without changing the quantized coefficients.
 
 The baseline reaches 31.51 dB and 0.9134 at 1.596 BPP. The nearest standard JPEG point is Q5: 1.594 BPP, 23.82 dB, SSIM 0.6632. The nearest optimized-table point is Q28: 1.593 BPP, 30.34 dB, SSIM 0.8570. These are nearby operating points, not identical rates. The learned checkpoint is assumed to be available at the receiver.
+
+**Larger crops.** Without retraining, both codecs encoded 256×256 center crops from the same 256 test images. Zlib and context coding used 1.183 and 1.082 whole-file BPP, excluding the checkpoints, with identical decoded pixels (31.48 dB, 0.9151 SSIM). All 512 files decoded to the exact indices and images. At equal mean BPP, estimated gains over optimized JPEG were 0.72 and 1.15 dB and 0.0374 and 0.0460 SSIM, respectively, using linear interpolation between adjacent JPEG points.
+
 ### Controlled interventions
 
 **Codebook capacity.** Keep the 128 most frequent of 256 codewords using the original training-subset center crops. Remap the retained IDs and reassign each latent to its nearest surviving word. Hold encoder, decoder, zlib, and test crops fixed, with no fine-tuning. This measures pruning sensitivity, not the performance of a separately trained 128-entry model.
@@ -107,9 +110,8 @@ Table II. Learned variants on the same 256 crops. Checkpoint sizes are not inclu
 **What the ablations show.** The retained codewords covered 90.3% of calibration assignments. Pruning increased full-file rate by 0.229 BPP and changed PSNR by -0.62 dB. Fewer nominal bits per index did not guarantee a smaller zlib stream after reassignment and repacking. The context-enabled container chose arithmetic coding for 236 of 256 crops and lowered full-file rate by 0.145 BPP at unchanged quality. Its shared checkpoint is larger because the decoder also needs the fitted frequency tables.
 
 **Limitations.** Both studies use single training seeds and prepared patch splits that share named source images. JPEG’s headers occupy a larger fraction on 64×64 crops than on full images; 4:4:4 JPEG is a specific baseline, not every JPEG setting. Results do not establish out-of-domain or clinical performance. Visual similarity cannot verify preservation of individual diagnostic structures. Larger source-disjoint test images and several learned operating points would strengthen the comparison.
-## Reproducibility
 
-The companion package records the input archive hash, split counts, frozen codec paths, hyperparameters, best checkpoints, per-image codec results, restoration aggregates, and decoded example files. The full runs used PyTorch 2.14.1, CPU, and validation-only checkpoint selection. It includes runnable notebooks, the ablation entry point, and a checklist. The teaching notebooks and course handout are credited in [8].
+**Reproducibility.** The repo includes notebooks, rerun commands, the dataset hash, split manifests, settings, checkpoints, and results. The experiments used PyTorch 2.14.1 on CPU and selected checkpoints on validation data only. The course notebooks and handout are credited in [8].
 
 ## References
 

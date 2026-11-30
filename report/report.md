@@ -75,6 +75,9 @@ Both systems use vector codewords, hard reconstruction, and a differentiable rat
 **Comparison.** All codecs encode the same 256 center crops. Actual BPP is eight times total full-file bytes divided by total input pixels. Quality is measured on the actual decoded images, not the encoder’s forward estimate. The shared checkpoint is excluded from per-image BPP and reported separately. Dense JPEG points near the learned baseline give a local comparison; optimized Huffman tables test sensitivity to the JPEG setting without changing the quantized coefficients.
 
 {{comparison}}
+
+{{larger_crop_comparison}}
+
 ### Controlled interventions
 
 **Codebook capacity.** Keep the 128 most frequent of 256 codewords using the original training-subset center crops. Remap the retained IDs and reassign each latent to its nearest surviving word. Hold encoder, decoder, zlib, and test crops fixed, with no fine-tuning. This measures pruning sensitivity, not the performance of a separately trained 128-entry model.
@@ -97,9 +100,8 @@ Table II. Learned variants on the same 256 crops. Checkpoint sizes are not inclu
 {{ablation_discussion}}
 
 **Limitations.** Both studies use single training seeds and prepared patch splits that share named source images. JPEG’s headers occupy a larger fraction on 64×64 crops than on full images; 4:4:4 JPEG is a specific baseline, not every JPEG setting. Results do not establish out-of-domain or clinical performance. Visual similarity cannot verify preservation of individual diagnostic structures. Larger source-disjoint test images and several learned operating points would strengthen the comparison.
-## Reproducibility
 
-The companion package records the input archive hash, split counts, frozen codec paths, hyperparameters, best checkpoints, per-image codec results, restoration aggregates, and decoded example files. The full runs used PyTorch 2.14.1, CPU, and validation-only checkpoint selection. It includes runnable notebooks, the ablation entry point, and a checklist. The teaching notebooks and course handout are credited in [8].
+**Reproducibility.** The repo includes notebooks, rerun commands, the dataset hash, split manifests, settings, checkpoints, and results. The experiments used PyTorch 2.14.1 on CPU and selected checkpoints on validation data only. The course notebooks and handout are credited in [8].
 
 ## References
 

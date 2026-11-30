@@ -19,7 +19,7 @@ def rows(path):
         return list(csv.DictReader(handle))
 
 
-def stage_evidence(destination, restoration, codec, ablations):
+def stage_evidence(destination, restoration, codec, ablations, crop_size):
     for source, target, entries in [
         (restoration, "restoration", ("spatial_only/best.pt", "spatial_only/config.json",
          "spatial_only/history.json", "results")),
@@ -27,6 +27,7 @@ def stage_evidence(destination, restoration, codec, ablations):
          "warmup.json", "test_metrics.json", "resources.json", "jpeg_comparison")),
         (ablations, "ablations", ("summary.json", "per_image.csv", "rate_distortion.png",
          "decoded_examples.png", "pruned.pt", "context.pt")),
+        (crop_size, "crop_size_256", ("summary.json", "per_image.csv", "rate_distortion.png")),
     ]:
         if not source:
             continue
@@ -83,6 +84,29 @@ def values(evidence):
                   f"{abs(context['bpp']-base['bpp']):.3f} BPP at unchanged quality. Its shared checkpoint "
                   "is larger because the decoder also needs the fitted frequency tables.")
     return {"restoration": table, "codec": codec}, comparison, discussion
+
+
+def larger_crop_comparison(evidence):
+    data = json.loads((evidence / "crop_size_256/summary.json").read_text())
+    zlib, context = (next(r for r in data["results"] if r["method"] == name)
+                     for name in ("VQ 256 / zlib", "VQ 256 / context"))
+    assert data["crop_size"] == 256 and data["training_crop_size"] == 64
+    assert data["test_count"] == zlib["n"] == context["n"] == 256
+    assert data["exact_index_and_image_checks"] == 512
+    assert all(zlib[key] == context[key] for key in ("psnr", "ssim"))
+    matches = [data["matched_jpeg"][r["method"]]["interpolated"] for r in (zlib, context)]
+    psnr = [zlib["psnr"] - m["psnr"] for m in matches]
+    ssim = [zlib["ssim"] - m["ssim"] for m in matches]
+    return (
+        "**Larger crops.** Without retraining, both codecs encoded 256×256 center crops from "
+        "the same 256 test images. Zlib and context coding used "
+        f"{zlib['bpp']:.3f} and {context['bpp']:.3f} whole-file BPP, excluding the checkpoints, "
+        f"with identical decoded pixels ({zlib['psnr']:.2f} dB, {zlib['ssim']:.4f} SSIM). "
+        f"All {data['exact_index_and_image_checks']} files decoded to the exact indices and images. "
+        "At equal mean BPP, estimated gains over optimized JPEG were "
+        f"{psnr[0]:.2f} and {psnr[1]:.2f} dB and {ssim[0]:.4f} and {ssim[1]:.4f} SSIM, "
+        "respectively, using linear interpolation between adjacent JPEG points."
+    )
 
 
 LATEX_TOKENS = re.compile(
@@ -195,6 +219,7 @@ def render(args, evidence):
         source = re.sub(r"^Project repository: .*$", lambda _: "Project repository: " + args.repo_url,
                         source, count=1, flags=re.M)
     source = (source.replace("{{comparison}}", comparison)
+              .replace("{{larger_crop_comparison}}", larger_crop_comparison(evidence))
               .replace("{{ablation_discussion}}", discussion))
 
     args.work.mkdir(parents=True, exist_ok=True)
@@ -266,8 +291,10 @@ def package(args, evidence):
         names = archive.namelist()
         assert len(names) == len(set(names)), "Duplicate paths in the code ZIP"
         assert archive.testzip() is None
-        assert {editable, f"report/{pdf}", "report/report.md", "report/ieee_template.tex", "evidence/codec/best.pt",
-                "evidence/ablations/per_image.csv", "evidence/restoration/results/metrics_long.csv"} <= set(names)
+        assert {editable, f"report/{pdf}", "report/report.md", "report/ieee_template.tex",
+                "evidence/codec/best.pt", "evidence/ablations/per_image.csv",
+                "evidence/restoration/results/metrics_long.csv", "evidence/crop_size_256/summary.json",
+                "evidence/crop_size_256/per_image.csv", "evidence/crop_size_256/rate_distortion.png"} <= set(names)
         print(f"Verified complete code ZIP ({len(names)} files): {dest}")
 
 
@@ -280,14 +307,17 @@ def main():
     p.add_argument("--restoration-run", type=Path)
     p.add_argument("--codec-run", type=Path)
     p.add_argument("--ablations-run", type=Path)
+    p.add_argument("--crop-size-run", type=Path, help="Override the larger-crop evidence when staging runs")
     args = p.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     sources = (args.restoration_run, args.codec_run, args.ablations_run)
     if any(sources) and not all(sources):
         p.error("when collecting evidence, pass all three source directories")
+    if args.crop_size_run and not all(sources):
+        p.error("--crop-size-run is only used when staging all three original runs")
     evidence = args.output / "evidence" if all(sources) else PROJECT / "evidence"
     if all(sources):
-        stage_evidence(evidence, *sources)
+        stage_evidence(evidence, *sources, args.crop_size_run or PROJECT / "evidence/crop_size_256")
     render(args, evidence)
     package(args, evidence)
 
